@@ -1,0 +1,23 @@
+name: Run Student Project
+
+on:
+  push:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.x'
+      - name: Run script
+        run: |
+          if [ -f main.py ]; then python main.py > result.txt; else echo "No main.py" > result.txt; fi
+      - name: Upload result
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-result
+          path: result.txt
