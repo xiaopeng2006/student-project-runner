@@ -31,31 +31,77 @@ jobs:
       - name: Auto Detect and Run
         id: runner
         run: |
-          # 检测 Spring Boot / Java (Maven)
+          # ---------- 检测 Java / Spring Boot (Maven) ----------
           if [ -f "pom.xml" ]; then
             echo "🔍 检测到 Maven 项目 (Spring Boot/Java)"
-            mvn clean test -DskipTests=false || true
             mkdir -p /tmp/result
+
+            # 1. 运行单元测试，生成测试报告
+            echo "▶️ 运行单元测试..."
+            mvn clean test -DskipTests=false || true
             if [ -d "target/surefire-reports" ]; then
               cp -r target/surefire-reports/* /tmp/result/ 2>/dev/null || true
             fi
+
+            # 2. 启动 Spring Boot 服务并调用接口
+            echo "▶️ 启动 Spring Boot 服务并调用接口..."
+            # 后台启动服务
+            mvn spring-boot:run &
+            # 等待服务完全启动（根据项目大小调整秒数）
+            sleep 20
+
+            # 调用预设的接口（这里以 /hello 为例）
+            curl -s http://localhost:8080/hello > /tmp/result/api_result.json || echo "接口调用失败（404或超时）" > /tmp/result/api_result.json
+            # 如果项目有 /actuator/health，也可以尝试，但此处忽略
+
+            # 停止后台进程（避免任务挂起）
+            kill %1 || true
+
             echo "✅ Java 项目运行完成" > /tmp/result/summary.txt
 
-          # 检测 Vue / React / Node.js
+          # ---------- 检测 Vue / React / Node.js ----------
           elif [ -f "package.json" ]; then
             echo "🔍 检测到 Node.js 项目 (Vue/React)"
             npm install
-            npm run build || npm run test -- --watchAll=false || true
-            mkdir -p /tmp/result
+            npm run build
+
+            # 安装截图工具 Puppeteer 并截图
+            npm install puppeteer --save-dev
+            node -e "
+              const puppeteer = require('puppeteer');
+              const http = require('http');
+              const fs = require('fs');
+              const path = require('path');
+              
+              // 1. 启动静态服务器托管 dist 文件夹
+              const server = http.createServer((req, res) => {
+                const filePath = path.join(__dirname, 'dist', req.url === '/' ? 'index.html' : req.url);
+                fs.readFile(filePath, (err, data) => {
+                  if (err) { res.writeHead(404); res.end('Not found'); return; }
+                  res.writeHead(200);
+                  res.end(data);
+                });
+              }).listen(3000);
+              
+              // 2. 截图并保存到 /tmp/result
+              (async () => {
+                const browser = await puppeteer.launch({ headless: 'new' });
+                const page = await browser.newPage();
+                await page.goto('http://localhost:3000', { waitUntil: 'networkidle0' });
+                await page.screenshot({ path: '/tmp/result/screenshot.png', fullPage: true });
+                await browser.close();
+                server.close();
+                console.log('✅ 截图完成');
+              })();
+            " || echo "截图失败，请检查项目是否正常构建" > /tmp/result/error.txt
+
+            # 将构建产物 dist 也复制过去（备用）
             if [ -d "dist" ]; then
               cp -r dist/* /tmp/result/ 2>/dev/null || true
             fi
-            if [ -d "coverage" ]; then
-              cp -r coverage/* /tmp/result/ 2>/dev/null || true
-            fi
             echo "✅ Node.js 项目运行完成" > /tmp/result/summary.txt
 
-          # 检测 Python
+          # ---------- 检测 Python ----------
           elif [ -f "main.py" ] || [ -f "requirements.txt" ]; then
             echo "🔍 检测到 Python 项目"
             if [ -f "requirements.txt" ]; then
@@ -69,6 +115,7 @@ jobs:
             fi
             echo "✅ Python 项目运行完成" > /tmp/result/summary.txt
 
+          # ---------- 未识别 ----------
           else
             echo "❌ 未识别到任何项目类型（需要 pom.xml / package.json / main.py）" > /tmp/result/error.txt
             exit 0
